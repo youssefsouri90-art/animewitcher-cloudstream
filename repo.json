@@ -1,0 +1,6 @@
+{
+  "name": "AnimeWitcher",
+  "description": "AnimeWitcher for CloudStream",
+  "manifestVersion": 1,
+  "pluginLists": ["https://raw.githubusercontent.com/youssefsouri90-art/animewitcher-cloudstream/builds/plugins.json"]
+}

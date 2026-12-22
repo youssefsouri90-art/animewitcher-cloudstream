@@ -1,0 +1,41 @@
+name: Build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Build with the official CloudStream template
+        run: |
+          git clone --depth 1 https://github.com/recloudstream/TestPlugins template
+          rm -rf template/ExampleProvider
+          sed -i "s/kotlin-gradle-plugin:2.1.0/kotlin-gradle-plugin:2.4.0/" template/build.gradle.kts
+          cp -r AnimeWitcherProvider template/
+          cd template
+          chmod +x gradlew
+          ok=0
+          for i in 1 2 3 4; do
+            ./gradlew make makePluginsJson && ok=1 && break
+            echo "retry $i"; sleep 30
+          done
+          [ "$ok" = 1 ]
+      - name: Publish to builds branch
+        run: |
+          mkdir out
+          cp template/*/build/*.cs3 template/build/plugins.json out/
+          cd out
+          git init -b builds
+          git config user.name github-actions
+          git config user.email actions@github.com
+          git add .
+          git commit -m build
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" builds
