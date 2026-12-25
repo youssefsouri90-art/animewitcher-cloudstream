@@ -1,0 +1,42 @@
+[
+    {
+        "fileHash": "sha256-67defe028ddd38dea749fa79a2731c6d309d315389ffd09dd00c988fba0d2486",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/youssefsouri90-art/animewitcher-cloudstream",
+        "fileSize": 18283,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "youssefsouri90-art"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie"
+        ],
+        "version": 1,
+        "internalName": "AnimeWitcherProvider",
+        "description": "AnimeWitcher (hard-subbed Arabic, direct files)",
+        "url": "https://raw.githubusercontent.com/youssefsouri90-art/animewitcher-cloudstream/builds/AnimeWitcherProvider.cs3",
+        "name": "AnimeWitcherProvider"
+    },
+    {
+        "fileHash": "sha256-6516ed24c7b4f425e29a33ba93a24ccbb554cd57abdb43dd74db806996e51220",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/youssefsouri90-art/animewitcher-cloudstream",
+        "fileSize": 24493,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "youssefsouri90-art"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "MappleProvider",
+        "description": "Mapple (movies and series, all subtitle languages)",
+        "url": "https://raw.githubusercontent.com/youssefsouri90-art/animewitcher-cloudstream/builds/MappleProvider.cs3",
+        "name": "MappleProvider"
+    }
+]
