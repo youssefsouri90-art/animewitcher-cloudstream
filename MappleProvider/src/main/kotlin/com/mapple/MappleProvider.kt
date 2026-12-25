@@ -1,11 +1,8 @@
 package com.mapple
 
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.metaproviders.TmdbLink
 import com.lagradost.cloudstream3.metaproviders.TmdbProvider
 import com.lagradost.cloudstream3.utils.*
-import com.lagradost.cloudstream3.utils.AppUtils.parseJson
-import kotlinx.coroutines.*
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -66,32 +63,32 @@ class MappleProvider : TmdbProvider() {
         return c
     }
 
-    private suspend fun solvePow(challenge: String, difficulty: Int): Long = withContext(Dispatchers.Default) {
+    private fun solvePow(challenge: String, difficulty: Int): Long {
         val md = MessageDigest.getInstance("SHA-256")
         val prefix = challenge.toByteArray()
         var n = 0L
         while (n < 40_000_000L) {
             md.reset(); md.update(prefix)
-            if (leadingZeroBits(md.digest(n.toString().toByteArray())) >= difficulty) return@withContext n
+            if (leadingZeroBits(md.digest(n.toString().toByteArray())) >= difficulty) return n
             n++
         }
-        -1L
+        return -1L
     }
 
     // ---------- one source ----------
     private suspend fun resolveSource(
         src: String, id: Int, type: String, scope: String,
         rt: String, mt: String, cookie: String, referer: String
-    ): String? = withTimeoutOrNull(9000) {
+    ): String? {
         val data = JSONObject().put("mediaId", id).put("mediaType", type).put("tv_slug", scope).put("source", src)
         val prep = post("/api/media/prepare",
             JSONObject().put("data", data).put("endpoint", "stream-encrypted").put("requestToken", rt),
             cookie, referer)
-        val url = prep?.optString("url")?.ifBlank { null } ?: return@withTimeoutOrNull null
+        val url = prep?.optString("url")?.ifBlank { null } ?: return null
         val r = app.get("$mainUrl$url&requestToken=${enc(rt)}&token=${enc(mt)}",
             headers = browser + mapOf("Referer" to referer, "Cookie" to cookie), timeout = 20L)
         val su = runCatching { JSONObject(r.text).optJSONObject("data")?.optString("stream_url") }.getOrNull()
-        su?.takeIf { it.isNotBlank() && "playback-unavailable" !in it }
+        return su?.takeIf { it.isNotBlank() && "playback-unavailable" !in it }
     }
 
     // ---------- subtitles (all languages; the player lists them) ----------
@@ -113,13 +110,11 @@ class MappleProvider : TmdbProvider() {
     private suspend fun discoverAction(html: String): String? {
         val chunks = Regex("/_next/static/[^\"']+\\.js").findAll(html).map { it.value }.distinct().toList()
         val re = Regex("\"([0-9a-f]{40,48})\",[^)]{0,140}\"fetchSubtitlesAction\"")
-        for (batch in chunks.chunked(8)) {
-            val found = coroutineScope {
-                batch.map { c ->
-                    async { runCatching { re.find(app.get("$mainUrl$c", headers = mapOf("User-Agent" to ua), timeout = 20L).text)?.groupValues?.get(1) }.getOrNull() }
-                }.awaitAll()
-            }.firstOrNull { it != null }
-            if (found != null) return found
+        for (c in chunks) {
+            val id = runCatching {
+                re.find(app.get("$mainUrl$c", headers = mapOf("User-Agent" to ua), timeout = 20L).text)?.groupValues?.get(1)
+            }.getOrNull()
+            if (id != null) return id
         }
         return null
     }
@@ -147,18 +142,21 @@ class MappleProvider : TmdbProvider() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val link = parseJson<TmdbLink>(data)
-        val id = link.tmdbID ?: return false
-        val tv = link.season != null
+        // `data` is the JSON of TmdbLink: tmdbID, season, episode ...
+        val d = runCatching { JSONObject(data) }.getOrNull() ?: return false
+        val id = d.optInt("tmdbID", 0).takeIf { it > 0 } ?: return false
+        val season = if (d.has("season") && !d.isNull("season")) d.optInt("season") else null
+        val episode = if (d.has("episode") && !d.isNull("episode")) d.optInt("episode") else null
+        val tv = season != null
         val type = if (tv) "tv" else "movie"
-        val scope = if (tv) "${link.season}-${link.episode ?: 1}" else ""
+        val scope = if (tv) "$season-${episode ?: 1}" else ""
         val page = if (tv) "/watch/tv/$id-$scope" else "/watch/movie/$id"
         val pageUrl = "$mainUrl$page"
 
         // 1) site session
         val pageRes = app.get(pageUrl, headers = mapOf("User-Agent" to ua), timeout = 25L)
         val cookie = pageRes.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
-        delay(1500)
+        Thread.sleep(1500)
         val rt = post("/api/ui/bootstrap", JSONObject(), cookie, pageUrl)?.optString("token")?.ifBlank { null } ?: return false
 
         // 2) proof of work -> media token
@@ -170,30 +168,24 @@ class MappleProvider : TmdbProvider() {
             JSONObject(base.toString()).put("pow", JSONObject().put("challengeId", pow.getString("challengeId")).put("nonce", nonce.toString())),
             cookie, pageUrl)?.optString("token")?.ifBlank { null } ?: return false
 
-        // 3) sources and subtitles in parallel
-        var found = false
+        // 3) sources (one after another; stop when enough were found)
         val streamHeaders = mapOf("User-Agent" to ua, "Referer" to "$mainUrl/", "Origin" to mainUrl)
-        coroutineScope {
-            val subs = async { runCatching { withTimeoutOrNull(15000) { loadSubtitles(page, pageRes.text, id, tv, link.season, link.episode, cookie, subtitleCallback) } } }
-            val seen = mutableSetOf<String>()
-            for (batch in sources.chunked(8)) {
-                if (found && seen.size >= 6) break
-                val results = batch.map { src -> async { src to runCatching { resolveSource(src, id, type, scope, rt, mt, cookie, pageUrl) }.getOrNull() } }.awaitAll()
-                for ((src, url) in results) {
-                    if (url == null || seen.size >= 6) continue
-                    val full = if (url.startsWith("http")) url else "$mainUrl$url"
-                    if (!seen.add(full)) continue
-                    found = true
-                    val hls = Regex("m3u8|playlist", RegexOption.IGNORE_CASE).containsMatchIn(full)
-                    callback(newExtractorLink("Mapple", "Mapple $src", full, if (hls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO) {
-                        quality = Qualities.Unknown.value
-                        headers = streamHeaders
-                        referer = "$mainUrl/"
-                    })
-                }
-            }
-            subs.await()
+        val seen = mutableSetOf<String>()
+        for (src in sources) {
+            if (seen.size >= 5) break
+            val url = runCatching { resolveSource(src, id, type, scope, rt, mt, cookie, pageUrl) }.getOrNull() ?: continue
+            val full = if (url.startsWith("http")) url else "$mainUrl$url"
+            if (!seen.add(full)) continue
+            val hls = Regex("m3u8|playlist", RegexOption.IGNORE_CASE).containsMatchIn(full)
+            callback(newExtractorLink("Mapple", "Mapple $src", full, if (hls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO) {
+                quality = Qualities.Unknown.value
+                headers = streamHeaders
+                referer = "$mainUrl/"
+            })
         }
-        return found
+
+        // 4) subtitles, all languages
+        runCatching { loadSubtitles(page, pageRes.text, id, tv, season, episode, cookie, subtitleCallback) }
+        return seen.isNotEmpty()
     }
 }
