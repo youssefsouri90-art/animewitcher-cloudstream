@@ -19,7 +19,7 @@ jobs:
           git clone --depth 1 https://github.com/recloudstream/TestPlugins template
           rm -rf template/ExampleProvider
           sed -i "s/kotlin-gradle-plugin:2.1.0/kotlin-gradle-plugin:2.4.0/" template/build.gradle.kts
-          cp -r AnimeWitcherProvider template/
+          cp -r AnimeWitcherProvider MappleProvider template/
           cd template
           chmod +x gradlew
           ok=0
